@@ -289,6 +289,10 @@ class App:
                         done.set()
                 threading.Thread(target=work, daemon=True).start()
                 heard = self.listen_while(done) if listen else None
+                if heard is None and (self.hotkey.is_set() or self.quit.is_set()):
+                    cancel.set()             # hung up (Ctrl+Alt+C) while working: stop now, don't wait for the brain
+                    timer.cancel()
+                    return
                 if heard is None:            # nobody spoke: finish as usual
                     done.wait()
                     break
@@ -297,6 +301,10 @@ class App:
                     self.say(f"Still on it, sir: {self.activity}.")
                     self.set_status("Working…")
                     heard = self.listen_while(done) if listen else None
+                    if heard is None and (self.hotkey.is_set() or self.quit.is_set()):
+                        cancel.set()
+                        timer.cancel()
+                        return
                     if heard is None:
                         done.wait()
                         break
