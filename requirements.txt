@@ -1,0 +1,13 @@
+anthropic
+requests
+vosk
+faster-whisper
+kokoro-onnx
+soundfile
+scipy
+edge-tts
+PyAudioWPatch
+pywin32
+mss
+Pillow
+numpy

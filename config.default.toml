@@ -1,0 +1,67 @@
+# Hey Echo standalone settings. Keys never go here: put them in .env (see .env.example).
+
+[brain]
+# "anthropic" (Claude API), "gemini" (Google Gemini API), "ollama" (local, free, offline)
+# or "openai" (any OpenAI-compatible server: set base_url, model and OPENAI_API_KEY).
+provider = "anthropic"
+max_tokens = 2000                      # room for thinking + a web search; spoken answers stay short anyway
+max_steps = 20                         # actions (clicks, keys, typing) Echo may take for one request
+# Messages kept from the saved chat history (older ones are dropped from what is sent).
+history_turns = 20
+
+[brain.anthropic]
+model = "claude-sonnet-5-5"            # any Claude model with vision, e.g. "claude-opus-5-5"
+
+[brain.gemini]
+model = "gemini-flash-latest"          # run `python -m heyecho --list-models` to see what your key can use
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+[brain.ollama]
+model = "qwen3-vl:2b-instruct"         # needs a vision model; qwen3-vl:4b-instruct or :8b see better but are slower
+base_url = "http://localhost:11434/v1"
+
+[brain.openai]
+model = ""
+base_url = ""
+
+[voice]
+wake_phrase = "hey echo"
+wake_confidence = 0.9                  # 0..1; only a clear "hey echo" wakes it
+stt_model = "base.en"                  # faster-whisper: tiny.en (fastest), base.en, small.en (best on CPU)
+stt_hint = "Hey Echo, README, config.toml, File Explorer, screenshot, webcam, eyes up, eyes off, open, point at, Claude, Gemini, Ollama."   # words to expect
+# Voice: "kokoro" = natural human voice, free and offline (default)
+#        "edge"   = natural Microsoft neural voice, free, needs internet
+#        "sapi"   = built-in Windows voice (robotic, always works; also the fallback)
+tts = "kokoro"
+kokoro_voice = "bm_george"             # butler_ai = AI butler (JARVIS-style effect); British male: bm_george, bm_lewis, bm_fable, bm_daniel; US: am_michael, am_adam...
+kokoro_speed = 1.0
+kokoro_model = "kokoro-v1.0.onnx"      # full quality; "kokoro-v1.0.int8.onnx" = smaller and a bit faster, slightly garbled
+listen_while_working = true           # talk while Echo works: "what are you doing?", "stop", or a new request
+barge_in = true                        # talk over Echo to interrupt it
+barge_sensitivity = 1.0                # higher = interrupts more easily (if it cuts itself off, lower it)
+edge_voice = "en-US-AvaNeural"         # any name from: python -m edge_tts --list-voices
+sapi_voice = "David"
+sapi_rate = 1
+answer_seconds = 6                     # time to answer "same or new session?"; silence = same
+silence_end = 0.9                      # seconds of quiet that end your turn
+max_turn_seconds = 30
+ack_after = 3.0                        # one short "One moment, sir." if the brain takes longer than this
+
+[eyes]
+screen_every_turn = true               # send the current screenshot with every turn
+replay = true                          # also send a sheet of what changed on screen since your last turn
+image_width = 1280                     # screenshots are scaled to this width before sending
+# Echo sees every screen. To hide some windows, list words from their titles, e.g. "password|bank".
+private_titles = ""
+
+[ui]
+status_bar = true
+token_counter = true
+hotkey = "ctrl+alt+c"                  # start a new session / hang up
+mute_hotkey = "ctrl+alt+m"             # mute / unmute the mic (or click the mic in the status bar)
+bar_offset_x = 0                       # shift the status bar right (+) or left (-) from the centre, e.g. to sit under the webcam
+
+[prices]
+# Dollars per million tokens for the token counter: [input, output, cached input].
+# Claude models are built in. Add others here, e.g. a paid Gemini key:
+# "gemini-flash-latest" = [0.30, 2.50, 0.03]

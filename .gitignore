@@ -1,0 +1,12 @@
+# secrets: keys live only in .env on your own computer
+.env
+# your own settings (created from config.default.toml on first run)
+config.toml
+# downloaded models (install.ps1 fetches them)
+models/
+# runtime state: chat history, logs, temporary audio and camera frames
+runtime/
+scripts/cam/
+scripts/looking.stamp
+__pycache__/
+*.pyc
