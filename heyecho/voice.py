@@ -2,16 +2,20 @@
 (faster-whisper, offline) and text to speech behind a small swappable interface."""
 import json
 import re
+import shutil
 import os
 import threading
 import time
-import winsound
 from collections import deque
 
 import numpy as np
-import pyaudiowpatch as pyaudio
+try:
+    import pyaudiowpatch as pyaudio          # Windows build of PyAudio
+except ImportError:
+    import pyaudio                           # Linux / macOS
 from vosk import KaldiRecognizer, Model, SetLogLevel
 
+from . import system
 from .config import ROOT, log
 
 RATE = 16000
@@ -373,15 +377,21 @@ class BargeIn(threading.Thread):
         return np.concatenate(keep + self.after) if keep or self.after else None
 
 
-def play_wav(path, seconds, stop):
-    """Plays a WAV file; returns early (and silences it) if stop() turns true."""
-    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_ASYNC)
-    end = time.time() + seconds + 0.05
-    while time.time() < end:
-        if stop():
-            winsound.PlaySound(None, winsound.SND_PURGE)
-            return False
-        time.sleep(0.03)
+_player = None
+
+
+def play_file(path, wait=True, stop=lambda: False):
+    """Plays a sound file through the shared player (both systems). wait=False plays it in the background."""
+    import soundfile as sf
+    global _player
+    if _player is None:
+        _player = Player()
+    a, sr = sf.read(path, dtype="float32")
+    if a.ndim > 1:
+        a = a.mean(1)
+    if wait:
+        return _player.play(a, sr, stop=stop)
+    threading.Thread(target=_player.play, args=(a, sr), kwargs={"stop": stop}, daemon=True).start()
     return True
 
 
@@ -498,7 +508,7 @@ class EdgeTTS:
         wav = os.path.join(ROOT, "runtime", f"tts-{self.n % 4}.wav")
         asyncio.run(edge_tts.Communicate(text, self.voice).save(mp3))
         subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", mp3, wav], check=True,
-                       creationflags=0x08000000)
+                       creationflags=system.NO_WINDOW)
         import soundfile as sf
         return wav, sf.info(wav).duration
 
@@ -531,9 +541,42 @@ class EdgeTTS:
         shutil.copy(self._make(text)[0], path)
 
 
+class EspeakTTS:
+    """Linux system voice (eSpeak NG): robotic but always there. Same speak/to_file as the others."""
+
+    def __init__(self, cfg):
+        if not shutil.which("espeak-ng") and not shutil.which("espeak"):
+            raise RuntimeError("espeak-ng is not installed (sudo apt install espeak-ng)")
+        self.exe = shutil.which("espeak-ng") or shutil.which("espeak")
+        v = cfg["voice"].get("sapi_voice", "en-gb")          # the settings window saves the system voice here
+        self.voice = v if v and " " not in v and v[:2].islower() else "en-gb"
+        self.player = Player()
+        self.n = 0
+
+    def _make(self, text):
+        import subprocess
+        self.n += 1
+        path = os.path.join(ROOT, "runtime", f"tts-{self.n % 4}.wav")
+        subprocess.run([self.exe, "-v", self.voice, "-s", "165", "-w", path, text], check=True)
+        return path
+
+    def speak(self, text, stop=lambda: False, on_start=None):
+        import soundfile as sf
+        self.player.on_start = on_start
+        for s in sentences(text):
+            if stop():
+                return
+            a, sr = sf.read(self._make(s), dtype="float32")
+            if not self.player.play(a, sr, stop=stop):
+                return
+
+    def to_file(self, text, path):
+        shutil.copy(self._make(text), path)
+
+
 def make_tts(cfg):
-    """voice.tts = "kokoro" (natural, offline, default), "edge" (natural, online) or "sapi" (Windows voice).
-    Falls back to the Windows voice if the chosen one cannot start."""
+    """voice.tts = "kokoro" (natural, offline, default), "edge" (natural, online) or "sapi" (the system voice:
+    Windows voice on Windows, eSpeak on Linux). Falls back to the system voice if the chosen one cannot start."""
     kind = cfg["voice"].get("tts", "kokoro")
     try:
         if kind == "kokoro":
@@ -541,5 +584,5 @@ def make_tts(cfg):
         if kind == "edge":
             return EdgeTTS(cfg)
     except Exception as e:
-        log(f"TTS '{kind}' unavailable ({e!r}); using the Windows voice.")
-    return SapiTTS(cfg)
+        log(f"TTS '{kind}' unavailable ({e!r}); using the system voice.")
+    return SapiTTS(cfg) if system.IS_WIN else EspeakTTS(cfg)

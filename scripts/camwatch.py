@@ -22,7 +22,9 @@ SHEET = os.path.join(CAM, "recent.jpg")
 # Stops by itself when the call ends (the app removes runtime/call-active.flag).
 WATCH_FLAG = os.path.join(os.path.dirname(HERE), "runtime", "call-active.flag")
 KEEP = 300          # seconds of frames kept
-NO_WINDOW = 0x08000000
+NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+sys.path.insert(0, os.path.dirname(HERE))
+from heyecho.system import camera_input  # noqa: E402  (dshow on Windows, v4l2 on Linux)
 
 
 def running():
@@ -30,16 +32,15 @@ def running():
         pid = int(open(PID).read().strip())
     except (OSError, ValueError):
         return False
+    if sys.platform != "win32":
+        try:
+            os.kill(pid, 0)
+            return True
+        except OSError:
+            return False
     out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True,
                          creationflags=NO_WINDOW).stdout
     return str(pid) in out
-
-
-def camera_name():
-    out = subprocess.run(["ffmpeg", "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"],
-                         capture_output=True, text=True, creationflags=NO_WINDOW).stderr
-    m = re.search(r'"([^"]+)"\s*\(video\)', out)
-    return m.group(1) if m else "HP True Vision HD Camera"
 
 
 def clear_frames():
@@ -60,7 +61,7 @@ def start():
             os.remove(f)
     open(PID, "w").write(str(os.getpid()))
     open(LAST, "w").write(str(time.time()))
-    ff = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "dshow", "-i", f"video={camera_name()}",
+    ff = subprocess.Popen(["ffmpeg", "-hide_banner", "-loglevel", "error", *camera_input(),
                            "-vf", "fps=1,scale=640:-2", "-q:v", "4", "-strftime", "1",
                            os.path.join(LIVE, "%Y%m%d-%H%M%S.jpg")],
                           stdin=subprocess.PIPE, creationflags=NO_WINDOW)

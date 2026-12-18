@@ -11,16 +11,13 @@
 """
 import argparse
 import json
-import ctypes
-import ctypes.wintypes as wt
 import os
 import re
 import sys
 import threading
 import time
-import winsound
 
-from . import config
+from . import config, system
 from .config import RUNTIME, log
 
 CALL_FLAG = os.path.join(RUNTIME, "call-active.flag")
@@ -174,7 +171,8 @@ class App:
             self.set_status("Talking…")
         path = self.line_path(name)
         if os.path.exists(path):
-            winsound.PlaySound(path, winsound.SND_FILENAME | (0 if wait else winsound.SND_ASYNC))
+            from .voice import play_file
+            play_file(path, wait)
         else:
             self.tts.speak(LINES[name])
 
@@ -272,8 +270,8 @@ class App:
             text = f"{text}\n{self.screen.note}"
         ack_after = float(self.cfg["voice"].get("ack_after", 3.0))
         ack = self.line_path("ack")
-        timer = threading.Timer(ack_after, lambda: os.path.exists(ack) and
-                                winsound.PlaySound(ack, winsound.SND_FILENAME | winsound.SND_ASYNC))
+        from .voice import play_file
+        timer = threading.Timer(ack_after, lambda: os.path.exists(ack) and play_file(ack, wait=False))
         timer.start()          # one short acknowledgement if the brain is slow, then quiet until the answer
         listen = self.cfg["voice"].get("listen_while_working", True)
         self.turn_actions = []
@@ -500,19 +498,14 @@ class App:
         log("Mic muted." if self.mic.muted else "Mic unmuted.")
 
     def hotkey_thread(self):
-        mods, vk = parse_hotkey(self.cfg["ui"].get("hotkey", "ctrl+alt+c"))
-        if not ctypes.windll.user32.RegisterHotKey(None, 1, mods, vk):
-            log("Hotkey is taken by another program (is the Claude-app Hey Echo running?).")
-        mods, vk = parse_hotkey(self.cfg["ui"].get("mute_hotkey", "ctrl+alt+m"))
-        if not ctypes.windll.user32.RegisterHotKey(None, 2, mods, vk):
-            log("Mute hotkey is taken by another program.")
-        msg = wt.MSG()
-        while ctypes.windll.user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == 0x0312 and msg.wParam == 2:
+        def pressed(hid):
+            if hid == 2:
                 self.toggle_mute()
-            elif msg.message == 0x0312:
+            else:
                 log("Hotkey pressed.")
                 self.hotkey.set()
+        system.run_hotkeys({1: self.cfg["ui"].get("hotkey", "ctrl+alt+c"),
+                            2: self.cfg["ui"].get("mute_hotkey", "ctrl+alt+m")}, pressed, log)
 
     def run(self):
         import tkinter as tk
@@ -565,8 +558,7 @@ class App:
 
 
 def single_instance():
-    ctypes.windll.kernel32.CreateMutexW(None, False, "HeyEchoStandalone")
-    return ctypes.windll.kernel32.GetLastError() != 183
+    return system.single_instance(config.ROOT)
 
 
 def main():

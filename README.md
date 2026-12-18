@@ -11,7 +11,7 @@ This is the standalone version of [hey-echo-claude-voice](https://github.com/gen
 | **Ollama** (local) | free, offline | [Ollama](https://ollama.com) and a vision model, e.g. `qwen3-vl:2b-instruct` |
 | **Other** | depends | any OpenAI-compatible `/v1/chat/completions` server |
 
-Windows 10/11 only.
+Runs on **Windows 10/11** and **Linux** (X11 desktops: Ubuntu, Debian, Mint, Fedora, Arch).
 
 ## Settings window
 
@@ -99,6 +99,28 @@ The installer installs the Python packages and ffmpeg, downloads the wake-word, 
 
 To remove it, run `.\install.ps1 -Uninstall`.
 
+### Linux
+
+```bash
+git clone https://github.com/generalsubs101-hub/hey-echo-standalone.git
+cd hey-echo-standalone
+./install.sh            # add --ollama for the free local brain
+```
+
+The installer installs the system packages it needs (Python with Tk, PortAudio, ffmpeg, eSpeak NG, xdotool), puts the Python packages in a private `.venv`, downloads the models, adds **Hey Echo** and **Hey Echo settings** to your app menu and desktop, starts Echo at sign-in, and opens the settings window. Remove it with `./install.sh --uninstall`.
+
+What is different on Linux:
+
+| | Linux |
+|---|---|
+| Session | Use an **X11 / Xorg** session. On Wayland the desktop blocks screenshots, global hotkeys and mouse/keyboard control (pick "Ubuntu on Xorg" at the login screen). |
+| Commands | `run_command` uses **bash** instead of PowerShell. |
+| System voice | **eSpeak NG** instead of the Windows voice (Kokoro and Edge voices are the same). |
+| Pointer | A small orange arrow and frame windows instead of the full-screen sketch. |
+| Camera | `/dev/video0` through ffmpeg (set `HEYECHO_CAMERA=/dev/video2` for another camera). |
+| Status bar | Square corners (rounded see-through corners need Windows). |
+| File manager | Echo does not read the folder open in Files/Nautilus; say the full path or folder name. |
+
 ### Setting up each brain
 
 - **Claude**: create a key at [console.anthropic.com](https://console.anthropic.com), paste it in the settings window. Default model `claude-sonnet-5-5`; any Claude model with vision works.
@@ -115,6 +137,9 @@ To remove it, run `.\install.ps1 -Uninstall`.
 | `heyecho/eyes.py` | Screenshots, change replay, privacy check, pointing, camera, speak-up watcher |
 | `heyecho/ui.py` | Status bar with the eyes, token counter |
 | `heyecho/settings.py` | Settings window |
+| `heyecho/system.py` | Everything that differs between Windows and Linux |
+| `heyecho/pointer.py` | On-screen pointer on Linux |
+| `install.sh` | Linux installer |
 | `scripts/sketch.ps1` | Draws the on-screen pointers and highlights |
 | `scripts/cam.ps1`, `scripts/camwatch.py` | Webcam photo, and video mode |
 | `config.default.toml` | Default settings. Copied to `config.toml` (your own, not committed) on first run |

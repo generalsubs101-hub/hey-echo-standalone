@@ -8,5 +8,6 @@ models/
 runtime/
 scripts/cam/
 scripts/looking.stamp
+.venv/
 __pycache__/
 *.pyc

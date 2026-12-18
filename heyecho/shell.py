@@ -1,15 +1,17 @@
-"""Claude-style computer powers: run commands (PowerShell) and read / write files."""
+"""Claude-style computer powers: run commands (PowerShell on Windows, bash on Linux) and read / write files."""
 import os
 import subprocess
 
-NO_WINDOW = 0x08000000
+from . import system
+
+NO_WINDOW = system.NO_WINDOW
 LIMIT = 8000          # characters of output sent back to the brain
 
 
 def run_command(command, timeout=120, cwd=None):
-    """Runs a PowerShell command (scripts included) and returns its output and exit code."""
+    """Runs a shell command (scripts included) and returns its output and exit code."""
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command],
+        r = subprocess.run(system.shell_command(command),
                            capture_output=True, text=True, timeout=float(timeout), creationflags=NO_WINDOW,
                            cwd=cwd or os.path.expanduser("~"), encoding="utf-8", errors="replace")
         out = (r.stdout or "") + (("\n[stderr]\n" + r.stderr) if r.stderr.strip() else "")

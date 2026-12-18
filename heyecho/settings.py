@@ -16,7 +16,7 @@ from tkinter import ttk
 
 import requests
 
-from . import config
+from . import config, system
 from .config import ROOT
 
 ENV = os.path.join(ROOT, ".env")
@@ -57,7 +57,7 @@ def edge_label(v):
 
 
 ENGINES = [("kokoro", "Kokoro · natural, offline, free"), ("edge", "Edge neural · natural, online, free"),
-           ("sapi", "Windows voice · robotic, always works")]
+           ("sapi", ("Windows voice" if system.IS_WIN else "eSpeak voice") + " · robotic, always works")]
 PREVIEW = "Good afternoon, sir. This is how I will sound."
 
 
@@ -105,14 +105,12 @@ def set_toml(text, section, key, value):
 
 
 def app_running():
-    h = ctypes.windll.kernel32.OpenMutexW(0x00100000, False, "HeyEchoStandalone")
-    if h:
-        ctypes.windll.kernel32.CloseHandle(h)
-        return True
-    return False
+    return system.app_running(ROOT)
 
 
 def sapi_voices():
+    if not system.IS_WIN:                      # Linux system voice: eSpeak NG
+        return ["en-gb", "en-us", "en-gb-scotland", "en-029", "en-gb-x-rp"]
     try:
         import win32com.client
         return [t.GetDescription() for t in win32com.client.Dispatch("SAPI.SpVoice").GetVoices()]

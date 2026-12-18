@@ -2,11 +2,11 @@
 
 - ScreenEyes: screenshot each turn + a replay sheet of what changed since the last turn
   (the screen is sampled every second during a call; changed frames are kept for 5 minutes).
-- point / highlight: draws on the real screen through scripts/sketch.ps1.
-- Camera: scripts/cam.ps1 (photo) and scripts/camwatch.py (video, 1 frame/s, sheet each turn).
+- point / highlight: draws on the real screen (Windows: scripts/sketch.ps1; Linux: heyecho/pointer.py).
+- Camera: a webcam photo (Windows: scripts/cam.ps1; Linux: ffmpeg + v4l2) and scripts/camwatch.py
+  (video, 1 frame/s, sheet each turn).
 Optional: no screenshot while the front window title matches eyes.private_titles (off by default).
 """
-import ctypes
 import io
 import json
 import os
@@ -19,40 +19,13 @@ import time
 import mss
 from PIL import Image, ImageChops, ImageDraw
 
-from .config import SCRIPTS, log
+from . import system
+from .config import RUNTIME, SCRIPTS, log
 
-NO_WINDOW = 0x08000000
-u32 = ctypes.windll.user32
-try:
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)   # real screen pixels, the same ones sketch.ps1 uses
-except Exception:
-    u32.SetProcessDPIAware()
-
-
-def front_title():
-    h = u32.GetForegroundWindow()
-    n = u32.GetWindowTextLengthW(h)
-    buf = ctypes.create_unicode_buffer(n + 1)
-    u32.GetWindowTextW(h, buf, n + 1)
-    return buf.value
-
-
-def explorer_folder():
-    """Folder shown in the front File Explorer window, or ''."""
-    try:
-        import pythoncom
-        import win32com.client
-        pythoncom.CoInitialize()
-        front = u32.GetForegroundWindow()
-        for w in win32com.client.Dispatch("Shell.Application").Windows():
-            try:
-                if int(w.HWND) == front:
-                    return w.Document.Folder.Self.Path
-            except Exception:
-                pass
-    except Exception:
-        pass
-    return ""
+NO_WINDOW = system.NO_WINDOW
+system.dpi_aware()          # real screen pixels, the same ones the pointer uses
+front_title = system.front_title
+explorer_folder = system.file_manager_folder
 
 
 BLOCKED = set()        # everything opens, scripts included (like double-clicking it)
@@ -62,7 +35,7 @@ def open_target(target, folder=""):
     """Opens a file, folder, app or https:// page with its default program, like double-clicking it."""
     t = str(target).strip().strip('"')
     if re.match(r"^https?://", t, re.I):
-        os.startfile(t)
+        system.open_path(t)
         return f"opened {t}"
     path = os.path.expandvars(os.path.expanduser(t))
     if not os.path.isabs(path) and folder:
@@ -75,14 +48,13 @@ def open_target(target, folder=""):
                 break
     if not os.path.exists(path):
         if re.match(r"^[\w.\-]+:?[\w\-/]*$", t) and os.path.splitext(t)[1].lower() not in BLOCKED:
-            # an app name or a Windows link such as notepad, chrome, calc, ms-settings:display
-            r = subprocess.run(["cmd", "/c", "start", "", t], capture_output=True, text=True, creationflags=NO_WINDOW)
-            if r.returncode == 0 and not r.stderr.strip():
+            # an app name: notepad, chrome, calc, ms-settings:display (Windows); gedit, firefox, spotify (Linux)
+            if system.start_app(t):
                 return f"started {t}"
         return f"not found: {t}" + (f" (looked in {folder})" if folder else " (give a full path)")
     if os.path.isfile(path) and os.path.splitext(path)[1].lower() in BLOCKED:
         return f"not opened: {os.path.basename(path)} is a script; Echo does not run scripts by voice."
-    os.startfile(path)
+    system.open_path(path)
     return f"opened {path}"
 
 
@@ -209,9 +181,13 @@ class ScreenEyes:
 
     def _sketch(self, shapes):
         spec = json.dumps(shapes)
-        subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-                          os.path.join(SCRIPTS, "sketch.ps1"), "-Spec", spec, "-Seconds", "10"],
-                         creationflags=NO_WINDOW)
+        if system.IS_WIN:
+            subprocess.Popen(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                              os.path.join(SCRIPTS, "sketch.ps1"), "-Spec", spec, "-Seconds", "10"],
+                             creationflags=NO_WINDOW)
+        else:
+            subprocess.Popen([sys.executable, "-m", "heyecho.pointer", spec, "10"],
+                             cwd=os.path.dirname(SCRIPTS), start_new_session=True)
 
     def point(self, x, y, label=""):
         X, Y = self.to_screen(x, y)
@@ -238,19 +214,29 @@ class Camera:
         return subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, creationflags=NO_WINDOW)
 
     def photo(self):
-        r = self._run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(SCRIPTS, "cam.ps1"))
-        m = re.search(r"snapshot=(.+)", r.stdout)
-        if not m or not os.path.exists(m.group(1).strip()):
+        if system.IS_WIN:
+            r = self._run("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                          os.path.join(SCRIPTS, "cam.ps1"))
+            m = re.search(r"snapshot=(.+)", r.stdout)
+            path = m.group(1).strip() if m else ""
+        else:                                    # 1.5 s warm-up so exposure settles; keep the last frame
+            path = os.path.join(RUNTIME, "cam.jpg")
+            r = self._run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", *system.camera_input(),
+                          "-t", "1.5", "-update", "1", "-q:v", "2", path)
+        if not path or not os.path.exists(path):
             log(f"camera photo failed: {r.stdout} {r.stderr}")
             return None
-        return jpeg(Image.open(m.group(1).strip()), 75)
+        img = jpeg(Image.open(path), 75)
+        if not system.IS_WIN:
+            os.remove(path)
+        return img
 
     def start(self, mode):
         self.stop()
         self.mode = mode
         if mode == "video":
-            pyw = sys.executable.replace("python.exe", "pythonw.exe")
-            subprocess.Popen([pyw, os.path.join(SCRIPTS, "camwatch.py"), "start"], creationflags=NO_WINDOW)
+            exe = sys.executable.replace("python.exe", "pythonw.exe") if system.IS_WIN else sys.executable
+            subprocess.Popen([exe, os.path.join(SCRIPTS, "camwatch.py"), "start"], creationflags=NO_WINDOW)
 
     def stop(self):
         if self.mode == "video":

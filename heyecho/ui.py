@@ -2,9 +2,9 @@
 while you speak, plus the mic mute button) and the token counter (bottom-right; drag it anywhere). Neither takes focus.
 Everything is drawn with Pillow at 3x and scaled down, so edges stay smooth."""
 import ctypes
+import sys
 import json
 import os
-import ctypes.wintypes as wt
 import math
 import random
 import time
@@ -12,9 +12,10 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont, ImageTk
 
+from . import system
 from .config import RUNTIME
 
-u32 = ctypes.windll.user32
+u32 = ctypes.windll.user32 if sys.platform == "win32" else None
 KEY = "#010101"
 BG_TOP, BG_BOT = (48, 48, 46), (31, 30, 29)
 ORANGE, LIGHT, TAN, RED, GREY = (217, 119, 87), (240, 160, 120), (204, 160, 110), (224, 96, 80), (156, 152, 142)
@@ -22,10 +23,20 @@ TXT, DIM = (245, 244, 238), (156, 152, 142)
 S = 3
 
 
-def work_area():
-    r = wt.RECT()
-    u32.SystemParametersInfoW(0x30, 0, ctypes.byref(r), 0)
-    return r.left, r.top, r.right, r.bottom
+def work_area(root=None):
+    return system.work_area(root)
+
+
+def make_overlay_window(win, key_transparent=True):
+    """Borderless, always-on-top window. On Windows the KEY colour turns see-through (rounded corners);
+    on Linux/X11 it stays the dark panel colour."""
+    win.overrideredirect(True)
+    win.attributes("-topmost", True)
+    if system.IS_WIN and key_transparent:
+        win.attributes("-transparentcolor", KEY)
+        win.configure(bg=KEY)
+    else:
+        win.configure(bg="#1f1e1d")
 
 
 def font(size):
@@ -52,6 +63,8 @@ def target(msg):
 def overlay(win, clickthrough=True):
     """No-activate, tool window (no taskbar button), always on top; click-through unless it has a button."""
     win.update_idletasks()
+    if not system.IS_WIN:
+        return
     h = u32.GetParent(win.winfo_id()) or win.winfo_id()
     ex = u32.GetWindowLongW(h, -20)
     u32.SetWindowLongW(h, -20, ex | 0x80000 | (0x20 if clickthrough else 0) | 0x08000000 | 0x80 | 0x8)
@@ -61,16 +74,15 @@ class StatusBar:
     W, H, R = 210, 34, 14
 
     def __init__(self, root, offset_x=0):
-        self.dpi = u32.GetDpiForSystem() / 96 if hasattr(u32, "GetDpiForSystem") else 1.0
+        self.dpi = system.dpi_scale()
         self.w, self.h = round(self.W * self.dpi), round(self.H * self.dpi)
-        l, t, r, b = work_area()
+        l, t, r, b = work_area(root)
         self.x = l + (r - l - self.w) // 2 + round(offset_x * self.dpi)
         self.top = t
         self.win = tk.Toplevel(root)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True, "-transparentcolor", KEY, "-alpha", 0.0)
-        self.win.configure(bg=KEY)
-        self.label = tk.Label(self.win, bg=KEY, bd=0)
+        make_overlay_window(self.win)
+        self.win.attributes("-alpha", 0.0)
+        self.label = tk.Label(self.win, bg=KEY if system.IS_WIN else "#1f1e1d", bd=0)
         self.label.pack()
         self.win.geometry(f"{self.w}x{self.h}+{self.x}+{self.top - self.h}")
         overlay(self.win, clickthrough=False)   # the mic button takes clicks
@@ -188,10 +200,9 @@ class StatusBar:
     def draw_eyes(self, d, w, h, acc):
         u = self.dpi * S
         cx, cy, gap = w - 22 * u, h / 2 - 1 * u, 11 * u
-        pt = wt.POINT()
-        u32.GetCursorPos(ctypes.byref(pt))
-        dx = pt.x - (self.x + cx / S)
-        dy = pt.y - (self.top + self.cur + cy / S)
+        px, py = self.win.winfo_pointerxy()
+        dx = px - (self.x + cx / S)
+        dy = py - (self.top + self.cur + cy / S)
         dist = math.hypot(dx, dy) + 0.001
         reach = min(1.0, dist / 120)
         self.ex += (dx / dist * reach - self.ex) * 0.3
@@ -229,15 +240,13 @@ class TokenCounter:
     W, H, MARGIN = 170, 74, 10
 
     def __init__(self, root):
-        self.dpi = u32.GetDpiForSystem() / 96 if hasattr(u32, "GetDpiForSystem") else 1.0
+        self.dpi = system.dpi_scale()
         self.w, self.h = round(self.W * self.dpi), round(self.H * self.dpi)
-        l, t, r, b = work_area()
+        l, t, r, b = work_area(root)
         m = round(self.MARGIN * self.dpi)
         self.win = tk.Toplevel(root)
-        self.win.overrideredirect(True)
-        self.win.attributes("-topmost", True, "-transparentcolor", KEY)
-        self.win.configure(bg=KEY)
-        self.label = tk.Label(self.win, bg=KEY, bd=0)
+        make_overlay_window(self.win)
+        self.label = tk.Label(self.win, bg=KEY if system.IS_WIN else "#1f1e1d", bd=0)
         self.label.pack()
         self.home = (r - self.w - m, b - self.h - m)            # bottom-right corner
         self.x, self.y = self.load_pos() or self.home
@@ -259,8 +268,11 @@ class TokenCounter:
         """Saved position, if it is still on a screen (monitors can change)."""
         try:
             x, y = json.load(open(self.POS))
-            vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)
-            vw, vh = u32.GetSystemMetrics(78), u32.GetSystemMetrics(79)
+            if system.IS_WIN:
+                vx, vy = u32.GetSystemMetrics(76), u32.GetSystemMetrics(77)
+                vw, vh = u32.GetSystemMetrics(78), u32.GetSystemMetrics(79)
+            else:
+                vx, vy, vw, vh = 0, 0, self.win.winfo_screenwidth(), self.win.winfo_screenheight()
             if vx <= x <= vx + vw - 40 and vy <= y <= vy + vh - 30:
                 return int(x), int(y)
         except (OSError, ValueError, TypeError):

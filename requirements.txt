@@ -6,8 +6,12 @@ kokoro-onnx
 soundfile
 scipy
 edge-tts
-PyAudioWPatch
-pywin32
 mss
 Pillow
 numpy
+# Windows
+PyAudioWPatch; sys_platform == "win32"
+pywin32; sys_platform == "win32"
+# Linux (X11)
+pyaudio; sys_platform == "linux"
+pynput; sys_platform == "linux"

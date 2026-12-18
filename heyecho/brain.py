@@ -13,11 +13,12 @@ import time
 
 import requests
 
+from . import system
 from .config import RUNTIME, log
 
 HISTORY = os.path.join(RUNTIME, "history.json")
 
-SYSTEM = """You are Echo ("Hey Echo standalone"), a voice assistant running directly on the user's Windows laptop, \
+SYSTEM = """You are Echo ("Hey Echo standalone"), a voice assistant running directly on the user's {os} computer, \
 without the Claude app. Your brain right now is {brain}. Speak like a calm, \
 capable butler (address the user as "sir"). Everything you write is read aloud by a text-to-speech voice, so:
 - Keep it short: usually one or two spoken sentences, never more than three unless asked for detail. \
@@ -29,7 +30,7 @@ You are a capable AI model: answer questions from your own knowledge, like any a
 For anything live or recent (weather, news, prices, scores, opening hours, today's date facts), search the web \
 (web_search, then read_page if needed) and give the answer yourself in a sentence; never just open a browser for the \
 user or say you can't look things up. Only open a page on screen if the user asks to see it. \
-You can do everything Claude can do on a computer: run commands and scripts (run_command, PowerShell), \
+You can do everything Claude can do on a computer: run commands and scripts (run_command, {shell}), \
 read, write and edit files, search the web, and control the mouse and keyboard; the user does not touch anything. \
 Prefer run_command and the file tools when a task can be done that way; use the mouse and keyboard for apps. When they ask \
 you to do something on the computer, do it yourself, step by step: click, type_text, press_keys, scroll, open. \
@@ -69,10 +70,11 @@ TOOLS = [
          "amount": {"type": "number"}}, "required": ["x", "y", "amount"]}},
     {"name": "open", "description": "Open a file, folder, web page or app, like double-clicking it. Give a full path, "
                                     "a name in the folder the front File Explorer window shows, an https:// URL, or an app "
-                                    "name such as notepad, calc, chrome, msedge, explorer, ms-settings:.",
+                                    "name such as " + ("notepad, calc, chrome, msedge, explorer, ms-settings:." if system.IS_WIN
+                                                     else "firefox, gedit, nautilus, gnome-terminal, spotify."),
      "parameters": {"type": "object", "properties": {
          "target": {"type": "string", "description": "path, file name, or https:// URL"}}, "required": ["target"]}},
-    {"name": "run_command", "description": "Run a PowerShell command on the user's Windows laptop (scripts, programs, "
+    {"name": "run_command", "description": f"Run a {system.SHELL_NAME} command on the user's {system.NAME} computer (scripts, programs, "
                                            "git, python, file operations, system info...). Returns the output and exit code.",
      "parameters": {"type": "object", "properties": {
          "command": {"type": "string"},
@@ -149,7 +151,7 @@ class Brain:
         self._tl = threading.local()     # each turn runs in its own thread with its own cancel flag
         names = {"anthropic": "Claude (Anthropic API)", "gemini": "Google Gemini",
                  "ollama": "a local model on this laptop, through Ollama", "openai": "an OpenAI-compatible service"}
-        self.system = SYSTEM.replace("{brain}", f"{names.get(self.provider, self.provider)}, model {self.model}")
+        self.system = SYSTEM.replace("{os}", system.NAME).replace("{shell}", system.SHELL_NAME).replace("{brain}", f"{names.get(self.provider, self.provider)}, model {self.model}")
         if self.provider == "anthropic":
             import anthropic
             if not os.environ.get("ANTHROPIC_API_KEY"):
@@ -314,6 +316,9 @@ class Brain:
             try:
                 data = self._post(body)
             except RuntimeError as e:
+                if self.provider == "ollama" and "context size" in str(e).lower() and self.ollama_bigger_context():
+                    body["model"] = self.model
+                    continue
                 if not self.text_tools and "tool" in str(e).lower() and "support" in str(e).lower():
                     log(f"{self.model} has no tool calls; using text actions instead.")
                     self.text_tools = True
@@ -389,6 +394,26 @@ class Brain:
         if not self.price and self.provider == "gemini":
             return "free tier"
         return None
+
+    def ollama_bigger_context(self):
+        """Ollama's default memory (about 4,000 tokens) is too small for a turn with tools and a screenshot.
+        Make '<model>-echo' with a bigger memory (no download: same model file) and use it from now on."""
+        if self.model.endswith("-echo"):
+            return False
+        ctx = int(self.sub.get("num_ctx", 16384))
+        name = f"{self.model}-echo"
+        root = self.base[:-3] if self.base.endswith("/v1") else self.base
+        try:
+            r = requests.post(root + "/api/create", json={"model": name, "from": self.model,
+                                                          "parameters": {"num_ctx": ctx}, "stream": False}, timeout=120)
+            if r.ok:
+                log(f"Ollama: made {name} with a {ctx}-token memory; using it from now on.")
+                self.model = name
+                return True
+            log(f"Ollama: could not make {name}: {r.text[:200]}")
+        except requests.RequestException as e:
+            log(f"Ollama: could not make {name}: {e!r}")
+        return False
 
     def ping(self):
         """One tiny request, no history, no images. Returns the reply text."""
