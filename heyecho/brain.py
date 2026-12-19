@@ -148,6 +148,7 @@ class Brain:
         self.price = tuple(p) if p else PRICES.get(self.model)   # None = unknown price
         self.history = []
         self.text_tools = False
+        self.no_images = False             # set when the model turns out to be text-only
         self._tl = threading.local()     # each turn runs in its own thread with its own cancel flag
         names = {"anthropic": "Claude (Anthropic API)", "gemini": "Google Gemini",
                  "ollama": "a local model on this laptop, through Ollama", "openai": "an OpenAI-compatible service"}
@@ -316,7 +317,15 @@ class Brain:
             try:
                 data = self._post(body)
             except RuntimeError as e:
-                if self.provider == "ollama" and "context size" in str(e).lower() and self.ollama_bigger_context():
+                err = str(e).lower()
+                if not self.no_images and "image" in err and any(w in err for w in ("support", "input", "vision", "modalit")):
+                    # a text-only model: carry on without pictures instead of failing every turn
+                    log(f"{self.model} can't take images; Echo works without screen/camera pictures with it.")
+                    self.no_images = True
+                    msgs = [self._strip_images(m) for m in msgs]
+                    body["messages"] = msgs
+                    continue
+                if self.provider == "ollama" and "context size" in err and self.ollama_bigger_context():
                     body["model"] = self.model
                     continue
                 if not self.text_tools and "tool" in str(e).lower() and "support" in str(e).lower():
@@ -362,8 +371,18 @@ class Brain:
                 msgs.append(self._user_msg("(images from the tool above)", extra))
         return said
 
-    @staticmethod
-    def _user_msg(text, images):
+    def _strip_images(self, m):
+        """The same message with its pictures replaced by a short note (for text-only models)."""
+        if not isinstance(m.get("content"), list):
+            return m
+        texts = [c["text"] for c in m["content"] if c.get("type") == "text"]
+        had = any(c.get("type") == "image_url" for c in m["content"])
+        note = "\n(No screenshot or camera picture: the current model reads text only.)" if had else ""
+        return {**m, "content": "\n".join(texts) + note}
+
+    def _user_msg(self, text, images):
+        if images and self.no_images:
+            return {"role": "user", "content": text + "\n(No screenshot or camera picture: the current model reads text only.)"}
         if not images:
             return {"role": "user", "content": text}
         content = []
